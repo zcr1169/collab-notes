@@ -1,0 +1,4 @@
+- insert:
+    - id: collab-notes
+      name: '@local/collab-notes'
+      config: {}
