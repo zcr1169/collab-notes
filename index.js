@@ -1,6 +1,8 @@
 // DSH Host 插件入口：注入规则、交接摘要、agent_md 工具，并守卫/卡住未记账的文件写入。
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import fs from 'node:fs'
+import os from 'node:os'
 import {
   bootstrapWorkspace,
   cleanWorkspaceTemp,
@@ -152,6 +154,50 @@ function sourceLabelFor(agent) {
     parts.push(`${selection.provider}/${selection.model}`)
   }
   return parts.join(' · ') || undefined
+}
+
+const ACTIVE_STATE_ENV = 'COLLAB_NOTES_ACTIVE_STATE'
+
+/** 活跃子项目持久化文件：默认在系统临时目录，可用 COLLAB_NOTES_ACTIVE_STATE 覆盖（测试用）。 */
+function activeStateFile() {
+  return process.env[ACTIVE_STATE_ENV] || path.join(os.tmpdir(), 'collab-notes-active.jsonl')
+}
+
+function activeRootKey(root) {
+  let canonical = path.resolve(root)
+  try { canonical = fs.realpathSync.native(canonical) } catch { /* 保留 resolve 结果 */ }
+  return process.platform === 'win32' ? canonical.toLowerCase() : canonical
+}
+
+/** 读取某会话上次 record 记住的活跃子项目；无记录、写共享清除或读取失败时返回 undefined。 */
+function readPersistedSubproject(root, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return undefined
+  let text
+  try { text = fs.readFileSync(activeStateFile(), 'utf8') } catch { return undefined }
+  const key = activeRootKey(root)
+  const lines = text.split('\n')
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index].trim()
+    if (line === '') continue
+    let entry
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry === null || typeof entry !== 'object') continue
+    if (entry.root !== key || entry.session !== sessionId) continue
+    return typeof entry.subproject === 'string' && entry.subproject !== '' ? entry.subproject : undefined
+  }
+  return undefined
+}
+
+/** 追加一行状态；subproject 为 null 表示该会话改为写共享分节，清除活跃子项目。 */
+function persistSubproject(root, sessionId, subproject) {
+  if (typeof sessionId !== 'string' || sessionId === '') return
+  try {
+    const file = activeStateFile()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.appendFileSync(file, `${JSON.stringify({ root: activeRootKey(root), session: sessionId, subproject: subproject ?? null, at: Date.now() })}\n`, 'utf8')
+  } catch {
+    // 持久化失败不影响 record 本身；退化为仅内存记忆。
+  }
 }
 
 function tempWhere(result) {
@@ -353,6 +399,19 @@ export function apply(ctx) {
   const dirtyAgents = new WeakMap()
   // 每个会话最近一次 record 命中的单项目子项目分节（根目录会话据此按子项目范围检测滞后）。
   const activeSubprojects = new WeakMap()
+  /** 解析会话的活跃子项目：内存优先，其次系统临时目录中的持久化记录（重载/重启后恢复）。 */
+  function activeSubprojectOf(session, info) {
+    if (session === undefined || session === null) return undefined
+    let remembered = activeSubprojects.get(session)
+    if (remembered === undefined) {
+      const persisted = readPersistedSubproject(info.root, session.id)
+      if (persisted !== undefined && info.subprojects.includes(persisted)) {
+        remembered = persisted
+        activeSubprojects.set(session, persisted)
+      }
+    }
+    return remembered !== undefined && info.subprojects.includes(remembered) ? remembered : undefined
+  }
   // 1) 系统提示：所有会话可见。静态规则 + 当前工作区快照，同步只读，不阻塞组装。
   ctx.systemPrompt.section({
     name: SECTION_NAME,
@@ -365,12 +424,10 @@ export function apply(ctx) {
          const cwd = sessionCwd(ctx, session) ?? fallbackCwd(ctx)
          const options = workspaceOptions(ctx, cwd)
          const described = describeWorkspace(cwd, options)
-         let scope
-         if (described.type === 'single' && described.subprojectMode === true) {
-           const remembered = activeSubprojects.get(session)
-           scope = described.currentSubproject
-             ?? (remembered !== undefined && described.subprojects.includes(remembered) ? remembered : null)
-         }
+          let scope
+          if (described.type === 'single' && described.subprojectMode === true) {
+            scope = described.currentSubproject ?? activeSubprojectOf(session, described) ?? null
+          }
          return `${BASE_RULES}\n\n${renderWorkspaceSnapshot(inspectWorkspace(cwd, { ...options, scope }))}`
        } catch (error) {
         return `${BASE_RULES}\n\n### 当前工作区快照\n- 自动识别失败：${errorText(error)}。请先人工核对根 agent.md 与违规文件。`
@@ -399,8 +456,8 @@ export function apply(ctx) {
   function scopeFor(agent, info, cwd) {
     if (info.type !== 'single' || info.subprojectMode !== true) return undefined
     if (info.currentSubproject !== null) return info.currentSubproject
-    const remembered = activeSubprojects.get(agent?.session)
-    if (remembered !== undefined && info.subprojects.includes(remembered)) return remembered
+    const remembered = activeSubprojectOf(agent?.session, info)
+    if (remembered !== undefined) return remembered
     const entry = dirtyAgents.get(agent)
     if (entry?.active === true) {
       const hits = new Set()
@@ -434,8 +491,15 @@ export function apply(ctx) {
       if (agent === undefined || agent === null) return
       dirtyAgents.delete(agent)
       if (result === undefined || result.type !== 'single') return
-      if (typeof result.experiment === 'string' && result.experiment !== '') activeSubprojects.set(agent.session, result.experiment)
-      else activeSubprojects.delete(agent.session)
+      const session = agent.session
+      const root = typeof result.path === 'string' ? path.dirname(result.path) : undefined
+      if (typeof result.experiment === 'string' && result.experiment !== '') {
+        activeSubprojects.set(session, result.experiment)
+        if (root !== undefined) persistSubproject(root, session?.id, result.experiment)
+      } else {
+        activeSubprojects.delete(session)
+        if (root !== undefined) persistSubproject(root, session?.id, null)
+      }
     },
   }))
 

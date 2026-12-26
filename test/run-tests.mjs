@@ -12,6 +12,8 @@ const prompt = await import(moduleUrl('lib/prompt.js'))
 const entry = await import(moduleUrl('index.js'))
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-notes-test-'))
+// 测试期间把活跃子项目持久化文件隔离到本次临时夹具，结束后随 tempRoot 一起清理。
+process.env.COLLAB_NOTES_ACTIVE_STATE = path.join(tempRoot, 'active-state.jsonl')
 const extraTempDirs = []
 let passed = 0
 
@@ -645,6 +647,41 @@ try {
     }
   })
 
+  await test('活跃子项目持久化：重载后根目录会话仍按子项目范围检测', async () => {
+    const root = fixture('persist-active')
+    write(path.join(root, 'alpha', 'package.json'), '{"name":"alpha"}\n')
+    write(path.join(root, 'beta', 'package.json'), '{"name":"beta"}\n')
+    ws.bootstrapWorkspace(root)
+    const sessionId = 'session-persist-0001'
+    const h1 = createHarness(root)
+    const a1 = makeAgent(root)
+    a1.session.id = sessionId
+    await h1.tools[0].execute({ action: 'record', ...base, title: 'alpha 基线', experiment: 'alpha' }, { agent: a1 })
+    assert.ok(fs.existsSync(process.env.COLLAB_NOTES_ACTIVE_STATE))
+    assert.ok(!fs.existsSync(path.join(root, 'active-state.jsonl')))
+
+    const h2 = createHarness(root)
+    const a2 = makeAgent(root)
+    a2.session.id = sessionId
+    write(path.join(root, 'beta', 'later.txt'), 'x')
+    const future = new Date(Date.now() + 9000)
+    fs.utimesSync(path.join(root, 'beta', 'later.txt'), future, future)
+    assert.equal((await preExecute(h2, a2, 'write', { file_path: 'alpha/next.txt' })).nextCount, 1)
+    const st = await h2.tools[0].execute({ action: 'status' }, { agent: a2 })
+    assert.match(st.message, /当前子项目：alpha（活跃子项目）/)
+    assert.match(st.message, /滞后范围：子项目 alpha/)
+    assert.match(st.message, /### alpha/)
+    await h2.tools[0].execute({ action: 'record', ...base, title: '共享步骤' }, { agent: a2 })
+    const st2 = await h2.tools[0].execute({ action: 'status' }, { agent: a2 })
+    assert.match(st2.message, /滞后范围：整个工作区/)
+    assert.ok(!st2.message.includes('活跃子项目'))
+
+    const other = createHarness(root)
+    const otherAgent = makeAgent(root)
+    const st3 = await other.tools[0].execute({ action: 'status' }, { agent: otherAgent })
+    assert.match(st3.message, /滞后范围：整个工作区/)
+  })
+
   await test('回归：规则/版本/record 校验与多实验基本行为', () => {
     assert.match(prompt.BASE_RULES, /handoff/)
     assert.match(prompt.BASE_RULES, /agent_md\(action: "temp"\)/)
@@ -669,11 +706,12 @@ try {
     delete missingStage.stage
     assert.throws(() => ws.recordStep(root, missingStage, fixedNow), /缺少必填字段 stage/)
     assert.throws(() => ws.recordStep(root, { ...base, experiment: 'lab6' }, fixedNow), /单项目/)
-    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.5.2'))
+    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.6'))
   })
 
   console.log(`\n全部通过：${passed} 项`)
 } finally {
+  delete process.env.COLLAB_NOTES_ACTIVE_STATE
   for (const dir of extraTempDirs) {
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
   }
