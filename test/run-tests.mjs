@@ -14,6 +14,8 @@ const entry = await import(moduleUrl('index.js'))
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'collab-notes-test-'))
 // 测试期间把活跃子项目持久化文件隔离到本次临时夹具，结束后随 tempRoot 一起清理。
 process.env.COLLAB_NOTES_ACTIVE_STATE = path.join(tempRoot, 'active-state.jsonl')
+process.env.COLLAB_NOTES_ACTIVE_STATE = path.join(tempRoot, 'active-state.jsonl')
+process.env.COLLAB_NOTES_ACTIVE_STATE_MAX = '20'
 const extraTempDirs = []
 let passed = 0
 
@@ -682,6 +684,66 @@ try {
     assert.match(st3.message, /滞后范围：整个工作区/)
   })
 
+  await test('活跃子项目状态文件有界整理：压缩保留最新并清理过期', async () => {
+    const root = fixture('compact-active')
+    write(path.join(root, 'alpha', 'package.json'), '{"name":"alpha"}\n')
+    write(path.join(root, 'beta', 'package.json'), '{"name":"beta"}\n')
+    ws.bootstrapWorkspace(root)
+    const stateFile = path.join(tempRoot, 'compact-state.jsonl')
+    const prevState = process.env.COLLAB_NOTES_ACTIVE_STATE
+    const prevMax = process.env.COLLAB_NOTES_ACTIVE_STATE_MAX
+    process.env.COLLAB_NOTES_ACTIVE_STATE = stateFile
+    process.env.COLLAB_NOTES_ACTIVE_STATE_MAX = '20'
+    try {
+      const h1 = createHarness(root)
+      const a1 = makeAgent(root)
+      a1.session.id = 'session-compact-1'
+      await h1.tools[0].execute({ action: 'record', ...base, title: 'alpha 基线', experiment: 'alpha' }, { agent: a1 })
+      const first = JSON.parse(fs.readFileSync(stateFile, 'utf8').trim().split('\n').pop())
+      const rootKey = first.root
+      const now = Date.now()
+      const stale = now - 40 * 24 * 60 * 60 * 1000
+      const rows = []
+      for (let i = 0; i < 24; i += 1) {
+        rows.push({ root: rootKey, session: 'session-compact-1', subproject: i % 2 === 0 ? 'alpha' : 'beta', at: now - (30 - i) * 1000 })
+      }
+      for (let i = 0; i < 4; i += 1) {
+        rows.push({ root: rootKey, session: 'session-old-' + i, subproject: 'beta', at: stale - i * 1000 })
+      }
+      rows.push({ root: rootKey, session: 'session-compact-2', subproject: 'beta', at: now - 2000 })
+      fs.writeFileSync(stateFile, rows.map(row => JSON.stringify(row)).join('\n') + '\n', 'utf8')
+
+      const h2 = createHarness(root)
+      const a2 = makeAgent(root)
+      a2.session.id = 'session-compact-1'
+      await h2.tools[0].execute({ action: 'record', ...base, title: 'alpha 再次记录', experiment: 'alpha' }, { agent: a2 })
+      const finalLines = fs.readFileSync(stateFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+      assert.ok(finalLines.length <= 20, '状态文件超过上限未压缩')
+      const keys = finalLines.map(entry => entry.root + '\u0000' + entry.session)
+      assert.equal(new Set(keys).size, keys.length, '压缩后仍有重复的 root+session')
+      const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+      assert.ok(finalLines.every(entry => entry.at >= cutoff), '超过 30 天的旧条目未清理')
+      const mine = finalLines.find(entry => entry.session === 'session-compact-1')
+      assert.equal(mine.subproject, 'alpha')
+      const other = finalLines.find(entry => entry.session === 'session-compact-2')
+      assert.equal(other.subproject, 'beta')
+      assert.deepEqual(fs.readdirSync(tempRoot).filter(name => name.startsWith('.compact-state.jsonl.')), [])
+      assert.ok(!fs.existsSync(path.join(root, 'active-state.jsonl')))
+
+      const h3 = createHarness(root)
+      const a3 = makeAgent(root)
+      a3.session.id = 'session-compact-1'
+      const st = await h3.tools[0].execute({ action: 'status' }, { agent: a3 })
+      assert.match(st.message, /当前子项目：alpha（活跃子项目）/)
+      assert.match(st.message, /滞后范围：子项目 alpha/)
+    } finally {
+      if (prevState === undefined) delete process.env.COLLAB_NOTES_ACTIVE_STATE
+      else process.env.COLLAB_NOTES_ACTIVE_STATE = prevState
+      if (prevMax === undefined) delete process.env.COLLAB_NOTES_ACTIVE_STATE_MAX
+      else process.env.COLLAB_NOTES_ACTIVE_STATE_MAX = prevMax
+    }
+  })
+
   await test('回归：规则/版本/record 校验与多实验基本行为', () => {
     assert.match(prompt.BASE_RULES, /handoff/)
     assert.match(prompt.BASE_RULES, /agent_md\(action: "temp"\)/)
@@ -706,11 +768,12 @@ try {
     delete missingStage.stage
     assert.throws(() => ws.recordStep(root, missingStage, fixedNow), /缺少必填字段 stage/)
     assert.throws(() => ws.recordStep(root, { ...base, experiment: 'lab6' }, fixedNow), /单项目/)
-    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.6'))
+    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.6.1'))
   })
 
   console.log(`\n全部通过：${passed} 项`)
 } finally {
+  delete process.env.COLLAB_NOTES_ACTIVE_STATE_MAX
   delete process.env.COLLAB_NOTES_ACTIVE_STATE
   for (const dir of extraTempDirs) {
     try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}

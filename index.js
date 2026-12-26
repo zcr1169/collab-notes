@@ -1,5 +1,5 @@
 // DSH Host 插件入口：注入规则、交接摘要、agent_md 工具，并守卫/卡住未记账的文件写入。
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -157,6 +157,9 @@ function sourceLabelFor(agent) {
 }
 
 const ACTIVE_STATE_ENV = 'COLLAB_NOTES_ACTIVE_STATE'
+const ACTIVE_STATE_MAX_ENV = 'COLLAB_NOTES_ACTIVE_STATE_MAX'
+const ACTIVE_STATE_MAX_LINES = 1000
+const ACTIVE_STATE_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 /** 活跃子项目持久化文件：默认在系统临时目录，可用 COLLAB_NOTES_ACTIVE_STATE 覆盖（测试用）。 */
 function activeStateFile() {
@@ -188,6 +191,49 @@ function readPersistedSubproject(root, sessionId) {
   return undefined
 }
 
+/** 状态文件行数上限：默认 1000，可用环境变量覆盖（测试用）。 */
+function activeStateMaxLines() {
+  const raw = Number(process.env[ACTIVE_STATE_MAX_ENV])
+  return Number.isFinite(raw) && raw >= 10 ? Math.floor(raw) : ACTIVE_STATE_MAX_LINES
+}
+
+/** 有界整理：每个 root+session 只保留最新一条，并丢弃超过 30 天的旧条目；同目录临时文件 + rename 原子替换。 */
+function compactActiveState(file) {
+  let text
+  try { text = fs.readFileSync(file, 'utf8') } catch { return }
+  const lines = text.split('\n')
+  if (lines.length <= activeStateMaxLines()) return
+  const latest = new Map()
+  const cutoff = Date.now() - ACTIVE_STATE_TTL_MS
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (line === '') continue
+    let entry
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry === null || typeof entry !== 'object') continue
+    if (typeof entry.root !== 'string' || typeof entry.session !== 'string') continue
+    if (typeof entry.at !== 'number' || entry.at < cutoff) continue
+    const key = `${entry.root}\u0000${entry.session}`
+    const prev = latest.get(key)
+    if (prev === undefined || entry.at >= prev.at) latest.set(key, entry)
+  }
+  const next = [...latest.values()].sort((x, y) => x.at - y.at).map(entry => JSON.stringify(entry)).join('\n')
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`)
+  let fd
+  try {
+    fd = fs.openSync(temp, 'wx')
+    fs.writeFileSync(fd, next === '' ? '' : `${next}\n`, 'utf8')
+    fs.closeSync(fd)
+    fd = undefined
+    fs.renameSync(temp, file)
+  } catch {
+    // 压缩失败不影响现有状态文件与 record。
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd) } catch {} }
+    try { fs.unlinkSync(temp) } catch {}
+  }
+}
+
 /** 追加一行状态；subproject 为 null 表示该会话改为写共享分节，清除活跃子项目。 */
 function persistSubproject(root, sessionId, subproject) {
   if (typeof sessionId !== 'string' || sessionId === '') return
@@ -195,6 +241,7 @@ function persistSubproject(root, sessionId, subproject) {
     const file = activeStateFile()
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.appendFileSync(file, `${JSON.stringify({ root: activeRootKey(root), session: sessionId, subproject: subproject ?? null, at: Date.now() })}\n`, 'utf8')
+    compactActiveState(file)
   } catch {
     // 持久化失败不影响 record 本身；退化为仅内存记忆。
   }
