@@ -19,7 +19,6 @@ import {
 } from './lib/workspace.js'
 import {
   BASE_RULES,
-  LANGUAGE_RULES,
   renderHandoffReport,
   renderLintReport,
   renderPreWriteDebt,
@@ -33,7 +32,6 @@ export const inject = ['tools', 'systemPrompt']
 
 const TOOL_NAME = 'agent_md'
 const SECTION_NAME = 'collab-notes:agent-md-rules'
-const LANGUAGE_SECTION_NAME = 'collab-notes:language-preference'
 const ACTIONS = ['status', 'bootstrap', 'record', 'handoff', 'temp']
 
 const TOOL_PARAMETERS = {
@@ -354,15 +352,6 @@ export function apply(ctx) {
   const dirtyAgents = new WeakMap()
   // 每个会话最近一次 record 命中的单项目子项目分节（根目录会话据此按子项目范围检测滞后）。
   const activeSubprojects = new WeakMap()
-
-  // 0) 最高优先级语言约束：放在系统提示最前面，先于 HARNESS_IDENTITY，确保模型先看到“必须中文思考”。
-  ctx.systemPrompt.section({
-    name: LANGUAGE_SECTION_NAME,
-    order: Math.min(-2000, ctx.systemPrompt.getSectionOrder('HARNESS_IDENTITY') - 1),
-    interpolate: false,
-    text: LANGUAGE_RULES,
-  })
-
   // 1) 系统提示：所有会话可见。静态规则 + 当前工作区快照，同步只读，不阻塞组装。
   ctx.systemPrompt.section({
     name: SECTION_NAME,

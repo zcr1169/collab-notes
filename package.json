@@ -1,6 +1,6 @@
 {
   "name": "@local/collab-notes",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "license": "MIT",
   "description": "协作手记：工作区协作与 agent.md 规则插件——子项目分节、交接摘要、记录卡口、整洁巡检、原子写、隔离临时目录、违规文件与垃圾写入守卫。",

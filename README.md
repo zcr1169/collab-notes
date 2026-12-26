@@ -23,7 +23,6 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 - **交接摘要**：每次 `record` 自动更新当前分节顶部的「### 交接摘要」，换 agent/预设/新会话时用 `handoff` 或 `status` 直接接上，不用翻完整日志。
 - **整洁检查与隔离临时目录**：`status` 提示可疑临时产物与结构缺项；`temp` 给出本工作区/实验在系统临时目录里的隔离目录并支持清理。
 - **原子写与跨进程锁**：`bootstrap` / `record` 按工作区加锁并原子替换 `agent.md`，避免丢失更新与半写文件。
-- **语言偏好（最高优先级，1.4.1）**：独立系统提示段 `collab-notes:language-preference` 放在系统提示最前面（order 先于 `HARNESS_IDENTITY`），强硬要求内部思考（reasoning / thinking）必须始终使用简体中文，从第一个字开始，工具调用之间的分析、计划、取舍、自我检查全部用中文；禁止英文思考或英文草稿。仅代码标识符、命令、路径、原始日志/报错原文、专有名词可原样；用户明确指定其它输出语言时仅指定输出部分例外。全局指令 `~/.dsh/AGENTS.md` 同步改为强制措辞。
 - **工作区不是垃圾桶**：规则正文与全局指令都明确“工作区不是垃圾桶，自己的垃圾自己丢”；垃圾一律放系统临时目录、谁产生谁清理，不留给用户或下一个 agent；明显垃圾写入会被路径守卫硬拦，`status` 整洁检查点名已有垃圾。
 
 ## 强制卡口（1.1+）
@@ -125,6 +124,7 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 - **1.4**：新增「工作区不是垃圾桶（自己的垃圾自己丢）」规则与全局指令同步；路径守卫硬拦明显垃圾/临时文件及 `tmp/temp/logs/cache/backups` 垃圾目录；整洁检查垃圾模式扩容并加入 `.DS_Store`/`Thumbs.db` 等；回归测试补齐垃圾守卫断言。
 - **1.4.1**：语言偏好从软性“默认”改为强制；新增独立 `LANGUAGE_RULES` 系统提示段，order 放在 `HARNESS_IDENTITY` 之前，中文主约束附英文强调句；全局 `~/.dsh/AGENTS.md` 同步改为强制措辞，禁止英文思考或英文草稿。
 - **1.5**：单项目工作区新增子项目分节模式（见上）：自动识别根目录直属子项目、各分节独立交接摘要、按当前/活跃子项目过滤滞后与卡口、子项目隔离临时目录；`describeWorkspace` 新增 `subprojects`/`currentSubproject`/`subprojectMode`，`inspectWorkspace` 新增 `staleScope`；导出 `listSubprojects`/`subprojectForPath`。回归测试增加子项目识别/入口与活跃范围卡口两项。
+- **1.5.1**：按用户要求移除“强制中文思考”规则：删除独立系统提示段 `collab-notes:language-preference`（`LANGUAGE_RULES`）、规则正文中的语言偏好条目、插件简介中的相关描述与对应测试；全局 `~/.dsh/AGENTS.md` 的「语言偏好（强制，最高优先级）」段同步删除。历史版本 1.3.1/1.4.1 的条目仅作记录保留。
 - 升级后重载一次插件，新规则与新动作在下一模型步骤生效，无需重启 DSH。
 
 ## 测试
