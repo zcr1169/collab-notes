@@ -21,7 +21,7 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 - **写入守卫**：对带路径或补丁参数的常见 DSH 写工具，拒绝写入工作区 `AGENTS.md` 与非根目录的 `agent.md`，并拦截明显垃圾/临时文件和 `tmp/temp/logs/cache/backups` 垃圾目录。
 - **写入前卡口与收尾卡口**：记录滞后时实际拦住下一步写入，并在回合结束前提醒补记，见下文。
 - **交接摘要**：每次 `record` 自动更新当前分节顶部的「### 交接摘要」，换 agent/预设/新会话时用 `handoff` 或 `status` 直接接上，不用翻完整日志。
-- **整洁检查与隔离临时目录**：`status` 提示可疑临时产物与结构缺项；`temp` 给出本工作区/实验在系统临时目录里的隔离目录并支持清理。
+- **整洁检查与隔离临时目录**：`status` 提示可疑临时产物与结构缺项；`temp` 给出本工作区/实验在系统临时目录里的隔离目录并支持清理；子项目/实验目录删除后遗留在根 agent.md 中的插件旧分节也会在整洁检查里提示。
 - **原子写与跨进程锁**：`bootstrap` / `record` 按工作区加锁并原子替换 `agent.md`，避免丢失更新与半写文件。
 - **工作区不是垃圾桶**：规则正文与全局指令都明确“工作区不是垃圾桶，自己的垃圾自己丢”；垃圾一律放系统临时目录、谁产生谁清理，不留给用户或下一个 agent；明显垃圾写入会被路径守卫硬拦，`status` 整洁检查点名已有垃圾。
 
@@ -48,6 +48,7 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
   - 工作区内的 `tmp/`、`temp/`、`log/`、`logs/`、`cache/`、`backup(s)/` 目录（根目录以及多实验的 `labN/` 下一层；`99_临时` 作为单项目结构目录不因名字被警告）。
   - 单项目结构：只在已经存在任意标准目录时提示缺少哪些（`01_交付`、`02_数据集`、`03_工具`、`04_实验记录`、`05_参考资料`、`06_归档`、`99_临时`、`dface`）；不强制创建标准目录，避免把非标准项目刷屏。
   - 多实验空 `labN/` 目录提醒。
+  - 已失效的旧分节：根 agent.md 中带插件交接摘要标记或「记录来源」、但标题既非「项目记录」也不属于现存 lab/子项目目录的 ## 分节（子项目或实验目录被删除后的遗留）会列出并建议手工归档或删除；插件不会自动删除历史记录，用户手写的普通 ## 分节不会被误报。
   - 扫描上限（5000 个文件、8 层目录）仍然生效，触顶显示的漏扫提示同样适用于整洁检查。
 - 隔离临时目录：`agent_md(action:"temp")` 创建并返回 `%TEMP%\\collab-notes\\<工作区哈希>\\<labN|single>`（Linux/macOS 用 `os.tmpdir()`）。多实验在根目录必须带 `experiment`，在实验目录内锁定当前实验；单项目不要传 `experiment`。`cleanup: true` 只删除该隔离目录（及其空父目录），不碰工作区；同名 lab 在其它工作区不会误删。
 
@@ -74,7 +75,7 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 
 - `bootstrapWorkspace` / `recordStep` 现在先取按工作区根路径哈希的锁文件 `%TEMP%\\collab-notes-<hash>.lock`（`wx` 创建，4 秒超时，超过 15 秒视为崩溃遗留锁），在锁内重新读取并修改，再通过同目录临时文件 `.agent.md.<pid>.<随机>.tmp` + `rename` 原子替换，最后 `finally` 清临时名并释放锁。读操作不取锁；写失败或校验失败会释放锁并保留原记录。
 - **锁只覆盖本插件发起的写入**：多个 DSH 进程/会话同时调用 `record` 不再丢更新或写半截；不遵守该锁的外部编辑器、其它脚本直接改 `agent.md` 仍可能覆盖（写前检查无法阻止外部进程）。
-- **shell 启发式**：`bash/sh/zsh/pwsh/powershell/shell/terminal/ops_bash/ops_pwsh/run_command/execute_command` 等命令若含重定向、`rm/mv/cp/touch/mkdir/chmod`、PowerShell `Set-Content/Add-Content/Out-File/New-Item/Remove-Item/Move-Item/Copy-Item`、`sed -i`、`writeFileSync/appendFile/...`、`open(...,'w')` 等模式，会被当作文件变更工具：欠账时 `tools/pre-execute` 直接拦，成功后记自有 dirty；纯读 shell（`pytest`、`git status`、`ls`、`Get-Content`）照常放行。**其它复杂脚本写法仍可能识别不到**，这些由 mtime 收尾卡口/下一轮快照兜底。
+- **shell 启发式**：`bash/sh/zsh/pwsh/powershell/shell/terminal/ops_bash/ops_pwsh/run_command/execute_command` 等命令若含重定向、`rm/mv/cp/touch/mkdir/chmod`、PowerShell `Set-Content/Add-Content/Out-File/New-Item/Remove-Item/Move-Item/Copy-Item`、`sed -i`、`writeFileSync/appendFile/...`、`open(...,'w')` 等模式，会被当作文件变更工具：欠账时 `tools/pre-execute` 直接拦，成功后记自有 dirty；纯读 shell（`pytest`、`git status`、`ls`、`Get-Content`）照常放行。**其它复杂脚本写法仍可能识别不到**，这些由 mtime 收尾卡口/下一轮快照兜底。重定向识别已排除 `=>`、`->`、`>=` 与 `2>&1` 等非写语法，并支持 `2>`、`&>` 等写法。
 - `inspectWorkspace` 改为单次有界遍历同时收集冲突文件、滞后文件和可疑临时产物；`status` 复用这次结果读取交接摘要，不再重复扫描。
 
 ## 工具用法
@@ -125,11 +126,12 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 - **1.4.1**：语言偏好从软性“默认”改为强制；新增独立 `LANGUAGE_RULES` 系统提示段，order 放在 `HARNESS_IDENTITY` 之前，中文主约束附英文强调句；全局 `~/.dsh/AGENTS.md` 同步改为强制措辞，禁止英文思考或英文草稿。
 - **1.5**：单项目工作区新增子项目分节模式（见上）：自动识别根目录直属子项目、各分节独立交接摘要、按当前/活跃子项目过滤滞后与卡口、子项目隔离临时目录；`describeWorkspace` 新增 `subprojects`/`currentSubproject`/`subprojectMode`，`inspectWorkspace` 新增 `staleScope`；导出 `listSubprojects`/`subprojectForPath`。回归测试增加子项目识别/入口与活跃范围卡口两项。
 - **1.5.1**：按用户要求移除“强制中文思考”规则：删除独立系统提示段 `collab-notes:language-preference`（`LANGUAGE_RULES`）、规则正文中的语言偏好条目、插件简介中的相关描述与对应测试；全局 `~/.dsh/AGENTS.md` 的「语言偏好（强制，最高优先级）」段同步删除。历史版本 1.3.1/1.4.1 的条目仅作记录保留。
+- **1.5.2**：修复 shell 写启发式把箭头（`=>`、`->`）与比较（`>=`）误判为重定向的问题，并支持 `2>`、`&>` 等 fd/合并重定向；`status` 整洁检查新增「已失效的旧分节」提示（`inspectWorkspace`/`lintWorkspace` 新增 `orphanSections`），子项目/实验目录删除后遗留的插件旧分节会被点名，但不自动删除历史；回归测试增至 12 项。
 - 升级后重载一次插件，新规则与新动作在下一模型步骤生效，无需重启 DSH。
 
 ## 测试
 
-在 `collab-notes` 目录运行 `npm test` 或 `node test/run-tests.mjs`；1.5.0 共 11 项通过。测试只在系统临时目录创建隔离夹具并在结束时清理，不修改当前工作区。
+在 `collab-notes` 目录运行 `npm test` 或 `node test/run-tests.mjs`；1.5.2 共 12 项通过。测试只在系统临时目录创建隔离夹具并在结束时清理，不修改当前工作区。
 
 ## 许可证
 

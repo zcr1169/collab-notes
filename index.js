@@ -264,7 +264,8 @@ const SHELL_MUTATION_PATTERNS = [
   /(?:^|[;&|()\s])(?:rm|rmdir|mv|cp|touch|mkdir|chmod|chown|ln|tee|truncate|dd|unzip|tar\s+-[a-z]*c)\s/i,
   /\bsed\b[^;\n]*\s-i(?:\s|$)/i,
   /\b(?:New-Item|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|Clear-Content|Compress-Archive|Expand-Archive)\b/i,
-  /(?:^|[^<>&0-9])>{1,2}\s*(?!&)\S/,
+  // 重定向：> 或 >> 前必须是行首或空白/命令分隔符（可带 fd 数字）；排除 =>、->、>= 与 2>&1。
+  /(?:^|[\s;&|()])(?:[0-9])?>{1,2}\s*(?!&)(?!=)\S/,
   /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|copyFileSync|renameSync|unlinkSync|rmSync|mkdirSync|rmtree|shutil\.(?:copy|move))\b/,
   /open\([^)]*,\s*['"](?:w|a|w\+|a\+|wb|ab)['"]/i,
 ]

@@ -584,6 +584,67 @@ try {
     assert.match(freshCheck.decision.reason, /子项目：alpha/)
   })
 
+  await test('失效子项目分节提示与 shell 箭头不再误判为写', async () => {
+    const root = fixture('orphans')
+    write(path.join(root, 'alpha', 'package.json'), '{"name":"alpha"}\n')
+    write(path.join(root, 'beta', 'package.json'), '{"name":"beta"}\n')
+    ws.bootstrapWorkspace(root)
+    ws.recordStep(path.join(root, 'alpha'), { ...base, title: 'alpha 旧步骤' }, fixedNow, { source: 'agent a1' })
+    ws.recordStep(root, { ...base, title: 'beta 步骤', experiment: 'beta' }, fixedNow)
+    assert.deepEqual(ws.inspectWorkspace(root).orphanSections, [])
+    fs.rmSync(path.join(root, 'alpha'), { recursive: true, force: true })
+    const info = ws.inspectWorkspace(root)
+    assert.deepEqual(info.subprojects, ['beta'])
+    assert.deepEqual(info.orphanSections, ['alpha'])
+    const lint = ws.lintWorkspace(info)
+    assert.deepEqual(lint.orphanSections, ['alpha'])
+    const report = prompt.renderLintReport(lint)
+    assert.match(report, /已失效的旧分节：## alpha/)
+    assert.match(report, /不会自动删除历史记录/)
+    const status = prompt.renderStatusReport(info)
+    assert.match(status, /子项目分节：## beta/)
+    assert.doesNotMatch(status, /## alpha/)
+
+    const multi = fixture('orphan-labs')
+    fs.mkdirSync(path.join(multi, 'lab6'), { recursive: true })
+    fs.mkdirSync(path.join(multi, 'lab7'), { recursive: true })
+    ws.bootstrapWorkspace(multi)
+    ws.recordStep(path.join(multi, 'lab6'), { ...base, title: 'lab6 旧步骤' }, fixedNow)
+    fs.rmSync(path.join(multi, 'lab6'), { recursive: true, force: true })
+    assert.deepEqual(ws.inspectWorkspace(multi).orphanSections, ['lab6'])
+
+    const custom = fixture('orphan-custom')
+    write(path.join(custom, 'agent.md'), '# 记录\n\n## 项目记录\n\n## 我的笔记\n- 手写内容\n')
+    assert.deepEqual(ws.inspectWorkspace(custom).orphanSections, [])
+
+    const h = createHarness(fixture('shell-arrow'))
+    const agent = makeAgent(h.state.root)
+    const tool = h.tools[0]
+    await tool.execute({ action: 'bootstrap' }, { agent })
+    await tool.execute({ action: 'record', ...base, title: '基线' }, { agent })
+    const harmless = [
+      ['pwsh', { command: `gh api repos/x/y --jq '.items[] | map(.name + " => " + .status)'` }],
+      ['pwsh', { command: 'Write-Host "a -> b"' }],
+      ['pwsh', { command: 'if ($a >= $b) { Write-Output ok }' }],
+      ['bash', { command: 'echo hi 2>&1' }],
+    ]
+    for (const [name, args] of harmless) {
+      await toolResult(h, agent, name, args)
+      assert.equal((await preExecute(h, agent, 'edit', { file_path: 'next.txt' })).nextCount, 1, name + ' 的只读命令被误判为写')
+    }
+    const mutating = [
+      ['bash', { command: 'echo hi 2> err.txt' }],
+      ['pwsh', { command: 'Write-Output hi >> out.log' }],
+      ['bash', { command: 'cmd &> all.txt' }],
+    ]
+    for (const [name, args] of mutating) {
+      await toolResult(h, agent, name, args)
+      const denied = await preExecute(h, agent, 'edit', { file_path: 'next.txt' })
+      assert.equal(denied.decision.kind, 'deny', name + ' 的重定向未被识别为写')
+      await tool.execute({ action: 'record', ...base, title: '清除 ' + name }, { agent })
+    }
+  })
+
   await test('回归：规则/版本/record 校验与多实验基本行为', () => {
     assert.match(prompt.BASE_RULES, /handoff/)
     assert.match(prompt.BASE_RULES, /agent_md\(action: "temp"\)/)
@@ -608,7 +669,7 @@ try {
     delete missingStage.stage
     assert.throws(() => ws.recordStep(root, missingStage, fixedNow), /缺少必填字段 stage/)
     assert.throws(() => ws.recordStep(root, { ...base, experiment: 'lab6' }, fixedNow), /单项目/)
-    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.5.1'))
+    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.5.2'))
   })
 
   console.log(`\n全部通过：${passed} 项`)
