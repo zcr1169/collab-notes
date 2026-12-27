@@ -4,7 +4,7 @@ DSH Host-only 插件「协作手记」：把工作区协作与 `agent.md` 规则
 
 ## 安装
 
-需要 DeepSeek Harness（`engines.dsh: ^0.3.0-rc.2`）。克隆本仓库后，把插件目录安装到当前 profile：
+需要 DeepSeek Harness（`engines.dsh: ^0.3.0-rc.2 || ^0.4.0-rc.1`，同时支持 0.3.x 与 0.4.x；已在 0.4.0-rc.1 上验证）。克隆本仓库后，把插件目录安装到当前 profile：
 
 ```text
 plugin_manager action=install_bundle target=<本仓库所在目录>
@@ -137,11 +137,12 @@ plugin_manager action=install_bundle target=<本仓库所在目录>
 - **1.5.2**：修复 shell 写启发式把箭头（`=>`、`->`）与比较（`>=`）误判为重定向的问题，并支持 `2>`、`&>` 等 fd/合并重定向；`status` 整洁检查新增「已失效的旧分节」提示（`inspectWorkspace`/`lintWorkspace` 新增 `orphanSections`），子项目/实验目录删除后遗留的插件旧分节会被点名，但不自动删除历史；回归测试增至 12 项。
 - **1.6.0**：活跃子项目按会话持久化到系统临时目录（`collab-notes-active.jsonl`，可用 `COLLAB_NOTES_ACTIVE_STATE` 覆盖），重载/重启后根目录会话自动恢复上次 `record` 的子项目滞后范围；写共享「项目记录」清除该会话的活跃子项目；状态文件不写工作区，读写失败时静默退化为内存记忆。回归测试增至 13 项。
 - **1.6.1**：活跃子项目状态文件从只追加改为有界整理：超过 1000 行时原子压缩为每个 root+会话仅保留最新一条并清理 30 天前旧条目，可用 `COLLAB_NOTES_ACTIVE_STATE_MAX` 覆盖阈值；压缩失败静默退化不影响 record。回归测试增至 14 项。
+- **1.6.2**：适配 DeepSeek Harness 0.4.0-rc.1：`engines.dsh` 扩展为 `^0.3.0-rc.2 || ^0.4.0-rc.1`，同时保留 0.3.x 兼容。0.4 中插件被 `incompatible-version` 拒绝后运行时不会生成条目，重载需用 bundle 级启用 `plugin_manager action=set_bundle target=@local/collab-notes enabled=true`（或重启 DSH）。
 - 升级后重载一次插件，新规则与新动作在下一模型步骤生效，无需重启 DSH。
 
 ## 测试
 
-在 `collab-notes` 目录运行 `npm test` 或 `node test/run-tests.mjs`；1.6.1 共 14 项通过。测试只在系统临时目录创建隔离夹具并在结束时清理，不修改当前工作区。
+在 `collab-notes` 目录运行 `npm test` 或 `node test/run-tests.mjs`；1.6.2 共 14 项通过。测试只在系统临时目录创建隔离夹具并在结束时清理，不修改当前工作区。
 
 ## 许可证
 

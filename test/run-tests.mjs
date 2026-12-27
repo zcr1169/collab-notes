@@ -768,7 +768,7 @@ try {
     delete missingStage.stage
     assert.throws(() => ws.recordStep(root, missingStage, fixedNow), /缺少必填字段 stage/)
     assert.throws(() => ws.recordStep(root, { ...base, experiment: 'lab6' }, fixedNow), /单项目/)
-    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.6.1'))
+    assert.ok(JSON.parse(fs.readFileSync(path.join(pluginRoot, 'package.json'), 'utf8')).version.startsWith('1.6.2'))
   })
 
   console.log(`\n全部通过：${passed} 项`)
